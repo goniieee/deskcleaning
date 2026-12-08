@@ -387,6 +387,11 @@ html.compact-view.rotated-view body.fullscreen-fit #game-main{
 html.compact-view body.fullscreen-fit .bar{padding-block:1px;min-height:24px}
 html.compact-view body.fullscreen-fit .timer-panel{padding-block:1px}
 html.compact-view body.fullscreen-fit #pixel-clock{width:28px;height:28px}
+
+/* Keep the dragged sprite centered on the contact point in either orientation. */
+.ghost{margin:0;transition:none;touch-action:none}
+.ghost.touch-ghost{width:var(--touch-item-size,48px);height:var(--touch-item-size,48px)}
+.practice-items button.dragging canvas{opacity:.25}
 </style>
 </head>
 <body class="opening-active">
@@ -912,6 +917,34 @@ function place(id,bin){
  inform(item.name+' 정리 완료. '+(combo>=2?combo+'연속 성공! ':'')+remaining.size+'개 남았어요.');
  return true;
 }
+function dragPreview(item,button,event,container){
+ const preview=picture(item);
+ preview.className=container?'ghost practice-ghost':'ghost';
+ if(event.pointerType==='touch'){
+  preview.classList.add('touch-ghost');
+  const size=button.querySelector('canvas')?.offsetWidth;
+  if(size)preview.style.setProperty('--touch-item-size',size+'px');
+ }
+ moveDragPreview(preview,event,container);
+ (container||document.body).append(preview);
+ button.classList.add('dragging');
+ return preview;
+}
+function moveDragPreview(preview,event,container){
+ const {clientX,clientY}=event;
+ if(container){
+  const point=scenePoint(container.getBoundingClientRect(),clientX,clientY);
+  preview.style.left=(point.x+container.scrollLeft-container.clientLeft)+'px';
+  preview.style.top=(point.y+container.scrollTop-container.clientTop)+'px';
+ }else{
+  preview.style.left=clientX+'px';
+  preview.style.top=clientY+'px';
+ }
+}
+function hasDragMovement(pointer,event){
+ const threshold=event.pointerType==='touch'?3:7;
+ return Math.hypot(event.clientX-pointer.x,event.clientY-pointer.y)>threshold;
+}
 function endDrag(){
  if(drag)drag.button.classList.remove('dragging');
  ghost?.remove();ghost=null;drag=null;
@@ -925,28 +958,31 @@ function bindItem(button,item){
  button.addEventListener('pointerdown',event=>{
   if(mode!=='play'||event.button!==0||drag)return;
   skipClick=null;
-  drag={button,id:item.id,pointer:event.pointerId,x:event.clientX,y:event.clientY};
+  drag={button,pointer:event.pointerId,x:event.clientX,y:event.clientY,moved:false};
   button.setPointerCapture(event.pointerId);
+  if(event.pointerType==='touch')ghost=dragPreview(item,button,event);
  });
  button.addEventListener('pointermove',event=>{
   if(!drag||drag.pointer!==event.pointerId)return;
-  if(!ghost&&Math.hypot(event.clientX-drag.x,event.clientY-drag.y)>7){
-   ghost=picture(item);ghost.className='ghost';document.body.append(ghost);
-   button.classList.add('dragging');selected=item.id;update();
+  if(!drag.moved&&hasDragMovement(drag,event)){
+   drag.moved=true;
+   ghost??=dragPreview(item,button,event);
+   selected=item.id;update();
   }
-  if(!ghost)return;
-  ghost.style.left=event.clientX+'px';ghost.style.top=event.clientY+'px';
+  if(ghost)moveDragPreview(ghost,event);
+  if(!drag.moved)return;
   const over=document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-bin]');
   for(const bin of $('bins').children)bin.classList.toggle('over',bin===over);
  });
  button.addEventListener('pointerup',event=>{
   if(!drag||drag.pointer!==event.pointerId)return;
-  const over=ghost?document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-bin]'):null;
-  if(ghost){skipClick=item.id;setTimeout(()=>{if(skipClick===item.id)skipClick=null;},0);}
+  const moved=drag.moved||hasDragMovement(drag,event);
+  const over=moved?document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-bin]'):null;
+  if(moved){skipClick=item.id;setTimeout(()=>{if(skipClick===item.id)skipClick=null;},0);}
   endDrag();
   if(over)place(item.id,over.dataset.bin);
  });
- button.addEventListener('pointercancel',endDrag);
+ button.addEventListener('pointercancel',event=>{if(drag?.pointer===event.pointerId)endDrag();});
  button.addEventListener('lostpointercapture',()=>{if(drag?.button===button)endDrag();});
 }
 function renderItems(){
@@ -1231,6 +1267,7 @@ function startPractice(step=0){
   else focusNext();
  }
  function clearPointer(){
+  pointer?.button.classList.remove('dragging');
   floating?.remove();floating=null;pointer=null;
   for(const target of targets.values())target.classList.remove('over');
  }
@@ -1260,27 +1297,32 @@ function startPractice(step=0){
   button.onclick=()=>{if(!skip&&isVisible(item.id))select(item.id);};
   button.addEventListener('pointerdown',event=>{
    if(event.button!==0||pointer||!isVisible(item.id))return;
-   skip=false;pointer={id:event.pointerId,x:event.clientX,y:event.clientY};button.setPointerCapture(event.pointerId);
+   skip=false;
+   pointer={button,id:event.pointerId,x:event.clientX,y:event.clientY,moved:false};
+   button.setPointerCapture(event.pointerId);
+   if(event.pointerType==='touch')floating=dragPreview(item,button,event,modal);
   });
   button.addEventListener('pointermove',event=>{
    if(pointer?.id!==event.pointerId)return;
-   if(!floating&&Math.hypot(event.clientX-pointer.x,event.clientY-pointer.y)>7){
-    floating=picture(item);floating.className='ghost practice-ghost';modal.append(floating);select(item.id);
+   if(!pointer.moved&&hasDragMovement(pointer,event)){
+    pointer.moved=true;
+    floating??=dragPreview(item,button,event,modal);
+    select(item.id);
    }
-   if(!floating)return;
-   const at=scenePoint(modal.getBoundingClientRect(),event.clientX,event.clientY);
-   floating.style.left=(at.x+modal.scrollLeft-modal.clientLeft)+'px';floating.style.top=(at.y+modal.scrollTop-modal.clientTop)+'px';
+   if(floating)moveDragPreview(floating,event,modal);
+   if(!pointer.moved)return;
    const over=document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-practice-bin]');
    for(const target of targets.values())target.classList.toggle('over',target===over);
   });
   button.addEventListener('pointerup',event=>{
    if(pointer?.id!==event.pointerId)return;
-   const over=floating?document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-practice-bin]'):null;
-   if(floating){skip=true;setTimeout(()=>{skip=false;},0);}
+   const moved=pointer.moved||hasDragMovement(pointer,event);
+   const over=moved?document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-practice-bin]'):null;
+   if(moved){skip=true;setTimeout(()=>{skip=false;},0);}
    clearPointer();if(over)store(item.id,over.dataset.practiceBin);
   });
-  button.addEventListener('pointercancel',clearPointer);
-  button.addEventListener('lostpointercapture',()=>{if(pointer)clearPointer();});
+  button.addEventListener('pointercancel',event=>{if(pointer?.id===event.pointerId)clearPointer();});
+  button.addEventListener('lostpointercapture',event=>{if(pointer?.id===event.pointerId)clearPointer();});
   sources.set(item.id,button);items.append(button);
  }
  updateSources();items.firstElementChild?.focus();
